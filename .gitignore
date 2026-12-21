@@ -1,0 +1,24 @@
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
+.pytest_cache/
+.ruff_cache/
+.impeccable/
+
+# large / downloadable inputs
+data/raw/
+data/video/
+weights/
+
+# generated outputs: keep only the evaluation plots
+outputs/*
+!outputs/eval/
+
+# personal notes, not part of the submission
+AGENTS.md
+interview_prep.md
+plan.md
+docs/
+.omc/
+.claude/
