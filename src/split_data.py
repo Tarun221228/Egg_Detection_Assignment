@@ -20,6 +20,17 @@ def color_hist(image_bgr):
     return cv2.normalize(hist, hist).flatten()
 
 
+def same_scene(path, hist, group, min_corr):
+    """True if this photo matches any photo already in the group."""
+    for other in group["paths"]:
+        if base_stem(other) == base_stem(path):
+            return True
+    for other_hist in group["hists"]:
+        if cv2.compareHist(hist, other_hist, cv2.HISTCMP_CORREL) > min_corr:
+            return True
+    return False
+
+
 def group_images(paths, min_corr=0.87):
     """Put photos of the same scene (similar background colours) into one group."""
     groups = []  # each group: {"hists": [...], "paths": [...]}
@@ -27,24 +38,18 @@ def group_images(paths, min_corr=0.87):
         img = cv2.imread(str(p))
         if img is None:
             continue
-        h = color_hist(img)
+        hist = color_hist(img)
 
-        # find every existing group this image belongs to
-        matches = []
+        # the photo may match many groups: join them all, so a scene is never split
+        merged = {"hists": [hist], "paths": [p]}
+        other_groups = []
         for g in groups:
-            same_stem = any(base_stem(q) == base_stem(p) for q in g["paths"])
-            similar = any(
-                cv2.compareHist(h, other, cv2.HISTCMP_CORREL) > min_corr for other in g["hists"]
-            )
-            if same_stem or similar:
-                matches.append(g)
-
-        # merge them all into one, so a scene is never split across two groups
-        merged = {"hists": [h], "paths": [p]}
-        for g in matches:
-            merged["hists"] += g["hists"]
-            merged["paths"] += g["paths"]
-        groups = [g for g in groups if not any(g is m for m in matches)] + [merged]
+            if same_scene(p, hist, g, min_corr):
+                merged["hists"] += g["hists"]
+                merged["paths"] += g["paths"]
+            else:
+                other_groups.append(g)
+        groups = other_groups + [merged]
 
     return [sorted(g["paths"]) for g in groups]
 

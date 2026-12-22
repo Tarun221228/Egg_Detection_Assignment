@@ -14,14 +14,17 @@ from src.classical_seg import contour_shape
 PALETTE = [(0, 220, 0), (255, 140, 0), (0, 180, 255), (220, 50, 220), (255, 255, 0)]
 
 
-def segment_video_eggs(frame_bgr):
-    """Classical egg mask for video frames: bright (high L) and white (low S) blobs."""
-    img_h, img_w = frame_bgr.shape[:2]
+def white_mask(frame_bgr):
+    """Bright (high L) and white (low S) pixels."""
     blurred = cv2.GaussianBlur(frame_bgr, (7, 7), 0)
-
     l_chan = cv2.cvtColor(blurred, cv2.COLOR_BGR2LAB)[:, :, 0]
     s_chan = cv2.cvtColor(blurred, cv2.COLOR_BGR2HSV)[:, :, 1]
-    raw_mask = np.where((l_chan >= 195) & (s_chan <= 75), 255, 0).astype(np.uint8)
+    return np.where((l_chan >= 195) & (s_chan <= 75), 255, 0).astype(np.uint8)
+
+
+def segment_video_eggs(raw_mask):
+    """Keep only the egg-shaped blobs of the white mask."""
+    img_h, img_w = raw_mask.shape
 
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
     cleaned = cv2.morphologyEx(raw_mask, cv2.MORPH_CLOSE, kernel)
@@ -46,18 +49,25 @@ def segment_video_eggs(frame_bgr):
     return out
 
 
-def extract_egg_detections(frame_bgr):
-    """One dict per egg: bbox (x, y, w, h), centroid (cx, cy) and contour."""
-    mask = segment_video_eggs(frame_bgr)
+def find_blobs(mask, min_area=1):
+    """One dict per blob: bbox (x, y, w, h), centroid (cx, cy) and contour."""
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    detections = []
+    blobs = []
     for cnt in contours:
         m = cv2.moments(cnt)
-        if m["m00"] == 0:
+        if m["m00"] < min_area:
             continue
         centroid = (m["m10"] / m["m00"], m["m01"] / m["m00"])
-        detections.append({"bbox": cv2.boundingRect(cnt), "centroid": centroid, "contour": cnt})
-    return detections
+        blobs.append({"bbox": cv2.boundingRect(cnt), "centroid": centroid, "contour": cnt})
+    return blobs
+
+
+def detect_eggs(frame_bgr):
+    """Returns full eggs, and loose white pieces (an egg partly covered by fingers)."""
+    mask = white_mask(frame_bgr)
+    eggs = find_blobs(segment_video_eggs(mask))
+    pieces = find_blobs(mask, min_area=2500)
+    return eggs, pieces
 
 
 def bbox_iou(a, b):
@@ -80,67 +90,108 @@ def update_track(track, det):
     track["contour"] = det["contour"]
     track["hits"] += 1
     track["missed"] = 0
+    track["seen_now"] = True
 
 
 class EggTracker:
-    """Tracks are dicts: id, bbox, centroid, contour, hits, missed."""
+    """Tracks are dicts: id, bbox, centroid, contour, hits, missed, seen_now."""
 
-    def __init__(self, max_dist=300.0, max_missed=240, min_hits=3):
+    def __init__(self, max_dist=300.0, max_missed=240, min_hits=3, reach=150.0):
         self.max_dist = max_dist  # max centroid jump (px) for a normal frame-to-frame match
         self.max_missed = max_missed  # frames a lost egg is kept (~10 s at 24 fps)
         self.min_hits = min_hits  # frames before a track is shown / allowed to re-identify
+        self.reach = reach  # how far (px) a hidden egg's white piece can move in one frame
         self.next_id = 1
         self.tracks = []
 
-    def new_track(self, det):
-        self.tracks.append({"id": self.next_id, "hits": 1, "missed": 0, **det})
-        self.next_id += 1
+    def update(self, detections, pieces=()):
+        """Match this frame's detections to the known eggs. Call once per frame."""
+        for t in self.tracks:
+            t["seen_now"] = False
+        left = self.match_nearby(detections)
+        left = self.match_hidden(left)
+        self.remove_old_tracks()
+        for det in left:
+            self.add_track(det)
+        self.follow_hidden(pieces)
+        return self.tracks
 
-    def update(self, detections):
-        matched_tracks, matched_dets = set(), set()
-
-        # Step 1: Hungarian matching on (1 - box IoU) + normalised centroid distance
-        if self.tracks and detections:
-            cost = np.zeros((len(self.tracks), len(detections)), dtype=np.float32)
-            dist = np.zeros_like(cost)
-            for i, t in enumerate(self.tracks):
-                for j, d in enumerate(detections):
-                    dist[i, j] = center_dist(t["centroid"], d["centroid"])
-                    cost[i, j] = (1.0 - bbox_iou(t["bbox"], d["bbox"])) + dist[i, j] / self.max_dist
-            for i, j in zip(*linear_sum_assignment(cost)):
-                if dist[i, j] <= self.max_dist:
-                    update_track(self.tracks[i], detections[j])
-                    matched_tracks.add(i)
-                    matched_dets.add(j)
-
-        # Step 2: re-identify eggs that were hidden (by the hand) and reappear far away.
-        # Only established tracks, and no distance limit: nearest leftover detection wins.
-        lost = [
-            i
-            for i, t in enumerate(self.tracks)
-            if i not in matched_tracks and t["hits"] >= self.min_hits and t["missed"] > 0
-        ]
-        left = [j for j in range(len(detections)) if j not in matched_dets]
-        if lost and left:
-            cost = np.array(
-                [[center_dist(self.tracks[i]["centroid"], detections[j]["centroid"]) for j in left]
-                 for i in lost]
-            )
-            for r, c in zip(*linear_sum_assignment(cost)):
-                update_track(self.tracks[lost[r]], detections[left[c]])
-                matched_tracks.add(lost[r])
-                matched_dets.add(left[c])
-
-        # Step 3: age unmatched tracks, drop old ones, start tracks for new detections
+    def match_nearby(self, detections):
+        """Step 1: Hungarian matching on (1 - box IoU) + centroid distance."""
+        if not self.tracks or not detections:
+            return detections
+        cost = np.zeros((len(self.tracks), len(detections)))
         for i, t in enumerate(self.tracks):
-            if i not in matched_tracks:
+            for j, d in enumerate(detections):
+                dist = center_dist(t["centroid"], d["centroid"])
+                cost[i, j] = (1.0 - bbox_iou(t["bbox"], d["bbox"])) + dist / self.max_dist
+
+        used = []
+        rows, cols = linear_sum_assignment(cost)
+        for i, j in zip(rows, cols):
+            t, d = self.tracks[i], detections[j]
+            if center_dist(t["centroid"], d["centroid"]) <= self.max_dist:
+                update_track(t, d)
+                used.append(j)
+        return [d for j, d in enumerate(detections) if j not in used]
+
+    def match_hidden(self, detections):
+        """Step 2: eggs hidden by the hand can reappear far away, so no distance limit."""
+        hidden = []
+        for t in self.tracks:
+            if not t["seen_now"] and t["missed"] > 0 and t["hits"] >= self.min_hits:
+                hidden.append(t)
+        if not hidden or not detections:
+            return detections
+        cost = np.zeros((len(hidden), len(detections)))
+        for i, t in enumerate(hidden):
+            for j, d in enumerate(detections):
+                cost[i, j] = center_dist(t["centroid"], d["centroid"])
+
+        used = []
+        rows, cols = linear_sum_assignment(cost)
+        for i, j in zip(rows, cols):
+            update_track(hidden[i], detections[j])
+            used.append(j)
+        return [d for j, d in enumerate(detections) if j not in used]
+
+    def remove_old_tracks(self):
+        """Step 3: count missed frames and forget eggs that are gone for too long."""
+        for t in self.tracks:
+            if not t["seen_now"]:
                 t["missed"] += 1
         self.tracks = [t for t in self.tracks if t["missed"] <= self.max_missed]
-        for j, d in enumerate(detections):
-            if j not in matched_dets:
-                self.new_track(d)
 
-        return self.tracks
+    def follow_hidden(self, pieces):
+        """Step 4: keep the position of a hidden egg fresh using its visible white pieces.
+
+        Without this, the two eggs swap IDs when the hand moves one and then covers both.
+        """
+        visible = [t for t in self.tracks if t["seen_now"]]
+        free = []
+        for p in pieces:
+            on_visible_egg = False
+            for t in visible:
+                if center_dist(p["centroid"], t["centroid"]) <= 60:
+                    on_visible_egg = True
+            if not on_visible_egg:
+                free.append(p)
+
+        for t in self.tracks:
+            if t["seen_now"] or not free:
+                continue
+            distances = [center_dist(p["centroid"], t["centroid"]) for p in free]
+            nearest = int(np.argmin(distances))
+            if distances[nearest] <= self.reach:
+                piece = free.pop(nearest)
+                t["bbox"] = piece["bbox"]  # position only: the egg still counts as missed
+                t["centroid"] = piece["centroid"]
+
+    def add_track(self, det):
+        track = {"id": self.next_id, "hits": 0}
+        update_track(track, det)
+        self.tracks.append(track)
+        self.next_id += 1
 
 
 def draw_tracks(frame_bgr, tracks, min_hits=3):
@@ -182,7 +233,8 @@ def main():
         ok, frame = cap.read()
         if not ok:
             break
-        tracks = tracker.update(extract_egg_detections(frame))
+        eggs, pieces = detect_eggs(frame)
+        tracks = tracker.update(eggs, pieces)
         writer.write(draw_tracks(frame, tracks, min_hits=tracker.min_hits))
         frame_idx += 1
         if args.max_frames > 0 and frame_idx >= args.max_frames:

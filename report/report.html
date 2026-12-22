@@ -209,27 +209,23 @@
 <table>
 <tr><th>#</th><th>Change and why</th><th class="num">mIoU</th><th class="num">med IoU</th><th class="num">IoU&lt;0.5</th><th>Kept?</th></tr>
 <tr><td>1</td><td>Baseline: blur, Otsu on LAB L, open/close, shape filter</td><td class="num">0.126</td><td class="num">0.000</td><td class="num">86%</td><td>baseline</td></tr>
-<tr><td>2</td><td>+ CLAHE (uneven light) &mdash; boosts background texture</td><td class="num">0.100</td><td class="num">0.000</td><td class="num">88%</td><td>no</td></tr>
+<tr><td>2</td><td>+ CLAHE for uneven light. It boosts background texture</td><td class="num">0.100</td><td class="num">0.000</td><td class="num">88%</td><td>no</td></tr>
 <tr><td>3</td><td>Otsu on L and saturation &le; 60 (drop skin and coloured objects)</td><td class="num">0.203</td><td class="num">0.000</td><td class="num">78%</td><td>no (beaten)</td></tr>
-<tr><td>5</td><td>Adaptive threshold (local lighting) &mdash; marks texture everywhere</td><td class="num">0.125</td><td class="num">0.000</td><td class="num">89%</td><td>no</td></tr>
-<tr><td>6</td><td>Canny edges + fill closed contours &mdash; outlines rarely closed</td><td class="num">0.214</td><td class="num">0.000</td><td class="num">81%</td><td>no</td></tr>
+<tr><td>5</td><td>Adaptive threshold for local lighting. It marks texture everywhere</td><td class="num">0.125</td><td class="num">0.000</td><td class="num">89%</td><td>no</td></tr>
+<tr><td>6</td><td>Canny edges + fill closed contours. Outlines are rarely closed</td><td class="num">0.214</td><td class="num">0.000</td><td class="num">81%</td><td>no</td></tr>
 <tr><td>7</td><td><b>Threshold sweep</b> 90..240 with ellipse test, largest candidate first</td><td class="num">0.422</td><td class="num">0.417</td><td class="num">51%</td><td>yes</td></tr>
-<tr><td>9</td><td>Also search dark blobs &mdash; more false blobs than eggs</td><td class="num">0.421</td><td class="num">0.376</td><td class="num">55%</td><td>no</td></tr>
+<tr><td>9</td><td>Also search dark blobs. Finds more false blobs than eggs</td><td class="num">0.421</td><td class="num">0.376</td><td class="num">55%</td><td>no</td></tr>
 <tr><td>10b</td><td>+ GrabCut refinement</td><td class="num">0.491</td><td class="num">0.528</td><td class="num">49%</td><td>yes</td></tr>
 <tr><td>12</td><td>Sweep with <b>Canny edges cut out</b> (Canny 20/60), no GrabCut</td><td class="num">0.561</td><td class="num">0.722</td><td class="num">39%</td><td>yes</td></tr>
 <tr><td>12d</td><td>Ellipse-fit IoU limit 0.90 &rarr; 0.88</td><td class="num">0.568</td><td class="num">0.699</td><td class="num">36%</td><td>yes</td></tr>
 <tr><td>13c</td><td>+ GrabCut, ring of 51 px</td><td class="num">0.605</td><td class="num">0.814</td><td class="num">33%</td><td>yes</td></tr>
 <tr><td>14</td><td><b>+ fallback</b> with looser shape limits when nothing is found</td><td class="num"><b>0.656</b></td><td class="num"><b>0.847</b></td><td class="num"><b>29%</b></td><td><b>final</b></td></tr>
-<tr><td>14e</td><td>GrabCut ring 75 &mdash; +0.01 is within noise on 80 images</td><td class="num">0.666</td><td class="num">0.854</td><td class="num">26%</td><td>no</td></tr>
+<tr><td>14e</td><td>GrabCut ring 75. The +0.01 is within noise on 80 images</td><td class="num">0.666</td><td class="num">0.854</td><td class="num">26%</td><td>no</td></tr>
 </table>
-<p><b>How the experiments led to the algorithm.</b></p>
-<ul>
-  <li><b>One threshold can't work.</b> Trials 1&ndash;5 all fail for the same reason: many backgrounds are as bright as the egg (white bags, trays, walls, rice, ash). With one global or local threshold the egg is just part of a huge bright blob, and the shape filter rejects the whole blob.</li>
-  <li><b>Sweep the threshold instead (trial 7).</b> At <em>some</em> threshold the egg separates, but that level differs per image. So the code tries 16 levels and keeps every blob that looks like an ellipse. The largest such blob is the full egg just before it merges with the background.</li>
-  <li><b>Cut along edges (trials 11&ndash;12).</b> When the egg touches a background of the same brightness, removing Canny edge pixels splits the two blobs, because the egg outline is still visible as a thin edge.</li>
-  <li><b>Refine with GrabCut (trial 13).</b> The sweep often keeps only the lit top of the egg, so GrabCut grows the mask using egg vs background colour models.</li>
-  <li><b>Fall back when empty (trial 14).</b> 17 of 80 dev images had no blob passing the strict shape test. For those, a second pass with looser limits runs.</li>
-</ul>
+<p><b>How the experiments led to the algorithm.</b> Trials 1&ndash;5 all fail for the same reason: many backgrounds are as bright as the egg (white bags, trays, walls, rice, ash). With one global or local threshold the egg is just part of a huge bright blob, and the shape filter rejects the whole blob.</p>
+<p>At <em>some</em> threshold the egg does separate, but that level differs per image. So in trial 7 I stopped looking for one good threshold. The code tries 16 levels and keeps every blob that looks like an ellipse. The largest such blob is the full egg just before it merges with the background.</p>
+<p>That still failed when the egg touched a background of the same brightness. The egg outline is often visible there as a thin edge, so trials 11&ndash;12 remove the Canny edge pixels, which splits the two blobs.</p>
+<p>The sweep also tends to keep only the lit top of the egg. GrabCut (trial 13) grows the mask using egg vs background colour models. Finally, 17 of 80 dev images had no blob passing the strict shape test. For those, trial 14 runs a second pass with looser limits.</p>
 
 <h3>2.3 Final classical pipeline (<code>src/classical_seg.py</code>)</h3>
 <ol>
@@ -239,6 +235,7 @@
   <li>Merge candidates largest first, skipping a candidate that is more than 50&nbsp;% covered already.</li>
   <li>GrabCut. Seeds: the blob centre is surely egg, the rest of the blob is probably egg, and a 51&nbsp;px ring around it is probably background. Then open and fill holes. About 0.6&nbsp;s per image.</li>
 </ol>
+<p>GrabCut starts from random colour clusters, so results depend slightly on processing order. The numbers here come from <code>--split all</code> (dev, then eval). Running eval alone gives mean IoU 0.708 instead of 0.710.</p>
 
 <h2>3. Task 3: Evaluation and error analysis</h2>
 <p><code>src/evaluate.py</code> compares each classical mask with the SAM mask pixel by pixel (TP, FP, FN). Metrics:</p>
@@ -305,24 +302,27 @@
   <li>On the title card it marks an oval of the green background.</li>
   <li>It takes 3&ndash;4&nbsp;s per 1080p frame because of GrabCut, about 1.5&nbsp;h for the video.</li>
 </ul>
-<p>The video scene is much simpler than the photos: eggs are the brightest, least saturated objects. <code>segment_video_eggs</code> in <code>src/track.py</code> therefore uses fixed thresholds L &ge; 195 and S &le; 75, which removes the dimmer reflections and the grey wall. It then applies the same shape idea as Task 2 (area 0.5&ndash;15&nbsp;%, solidity &ge; 0.85, circularity &ge; 0.70, aspect &ge; 0.55) and drops blobs touching the frame border. It runs in real time.</p>
+<p>The video scene is much simpler than the photos: eggs are the brightest, least saturated objects. <code>segment_video_eggs</code> in <code>src/track.py</code> therefore uses fixed thresholds L &ge; 195 and S &le; 75, which removes the dimmer reflections and the grey wall. It then applies the same shape idea as Task 2 (area 0.5&ndash;15&nbsp;%, solidity &ge; 0.85, circularity &ge; 0.70, aspect &ge; 0.55) and drops blobs touching the frame border. It takes about 10&nbsp;ms per frame, so it is faster than real time.</p>
 <div class="fig-wide narrow"><img src="assets/video_task2_vs_video_seg.jpg"><div class="caption">Figure 7. Left: Task 2 classical segmenter on video frames (also marks the reflections and a title-card oval). Right: video segmenter used for tracking.</div></div>
 <h3>4.2 Tracker (<code>EggTracker</code>)</h3>
 <p>Both eggs look identical, so appearance can't tell them apart. The tracker uses position and box overlap only. Each track is a dict holding id, box, centroid, contour, hits and missed.</p>
 <ol>
   <li><b>Match:</b> the cost between track <i>i</i> and detection <i>j</i> is (1 &minus; box IoU) + centroid distance / 300&nbsp;px. The Hungarian algorithm (<code>scipy.optimize.linear_sum_assignment</code>) solves the matching; pairs more than 300&nbsp;px apart are rejected.</li>
   <li><b>Re-identify:</b> when the hand hides an egg and puts it down somewhere else, the egg reappears far away. Leftover detections are then matched to hidden, established tracks (seen &ge; 3 frames) by nearest centroid, without a distance limit.</li>
+  <li><b>Follow while hidden:</b> an egg in the hand still shows white pieces between the fingers. They fail the egg shape test, but a hidden track moves its stored position to the nearest piece (at least 2500&nbsp;px in area, at most 150&nbsp;px away per frame). No box is drawn from a piece.</li>
   <li><b>Track life:</b> a hidden track is kept for 240 frames (10&nbsp;s). New detections start new tracks, and a track is drawn only after 3 hits.</li>
 </ol>
 <div class="figures">
   <div class="fig-card"><img src="assets/track_12s.jpg"><div class="caption">t = 12 s: both eggs detected, table glare ignored.</div></div>
   <div class="fig-card"><img src="assets/track_28s.jpg"><div class="caption">t = 28 s: Egg #1 keeps its ID while the hand works.</div></div>
-  <div class="fig-card"><img src="assets/track_36s.jpg"><div class="caption">t = 36 s: same two IDs after the hand moves and spins the eggs.</div></div>
+  <div class="fig-card"><img src="assets/track_36s.jpg"><div class="caption">t = 36 s: the hand has moved Egg #1 to the right and Egg #2 is on the left. Both keep their IDs.</div></div>
 </div>
-<p><b>Result:</b> over all 1440 frames the tracker creates exactly 2 IDs and never swaps them. An earlier one-pass version created 5 IDs, because tracks expired during the 6.9&nbsp;s spin; the re-identification step fixed this.</p>
+<p><b>Result:</b> over all 1440 frames the tracker creates exactly 2 IDs. The frames around every hand move were checked by eye, and each egg keeps its own ID.</p>
+<p>It took three versions to get there. The first one-pass version created 5 IDs, because tracks expired during the 6.9&nbsp;s spin; the re-identification step fixed this. The second version had the right number of IDs but <b>swapped them at frame 749</b> (31&nbsp;s). The hand carried Egg #2 to the left while its fingers hid it, then covered Egg #1 as well. The tracker still remembered Egg #2 on the right, so when an egg appeared on the left it was called #1. An ID count of 2 does not reveal this error; it only shows in the frames. Step 3 (follow while hidden) fixes it, and a unit test now covers the case.</p>
 <p><b>Limitations:</b></p>
 <ul>
   <li>Re-identification assumes the same two eggs stay in a fixed shot. It does not handle camera cuts, or a new egg entering while another is hidden.</li>
+  <li>The 2500&nbsp;px and 150&nbsp;px limits were chosen on this same video. With a limit of 5000&nbsp;px the swap comes back, so another video would need them checked again.</li>
   <li>No box is drawn while the hand fully covers an egg.</li>
 </ul>
 <p><b>Output video (Google Drive):</b> <a href="https://drive.google.com/file/d/1yeiB6dVKLdTHcmxhsXZWQFx0wDLrnrp4/view?usp=drivesdk">https://drive.google.com/file/d/1yeiB6dVKLdTHcmxhsXZWQFx0wDLrnrp4/view</a></p>
@@ -337,12 +337,12 @@ python -m src.evaluate --split dev        # Task 3
 python -m src.evaluate --split eval
 python -m src.track                       # Task 4
 pytest -q &amp;&amp; ruff check src tests</pre>
-<p><code>tests/test_pipeline.py</code> has 7 fast tests:</p>
+<p><code>tests/test_pipeline.py</code> has 8 fast tests:</p>
 <ul>
   <li>The SAM filter keeps an egg and rejects a full frame, a ring and a square.</li>
   <li>Roboflow copies stay in one split, and dev/eval are disjoint.</li>
   <li>The classical pipeline on a synthetic egg gives IoU &gt; 0.9.</li>
-  <li>The tracker keeps IDs through a short occlusion and through a long hand move.</li>
+  <li>The tracker keeps IDs through a short occlusion and through a long hand move, and does not swap them when both eggs are hidden.</li>
 </ul>
 
 <h2>6. AI tools disclosure</h2>
@@ -355,9 +355,10 @@ pytest -q &amp;&amp; ruff check src tests</pre>
       <li>the scene-grouped split</li>
       <li>the final classical algorithm (threshold sweep, edge cut, ellipse test, fallback, GrabCut)</li>
       <li>the evaluation additions (failure categories, extra plots)</li>
-      <li>the simplified tracker code</li>
+      <li>the tracker code, including finding and fixing the ID swap</li>
+      <li>a final clean-up of the code into smaller functions</li>
     </ul>
-    It also ran the Task 2 trials on dev and drafted this report.</li>
+    It also ran the Task 2 trials on dev, and drafted and edited this report.</li>
 </ul>
 <p>I checked the outputs (SAM overlays, failure grids, tracked video) and can explain each step of the methods.</p>
 </body>

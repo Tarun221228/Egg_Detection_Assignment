@@ -31,33 +31,36 @@ def ellipse_fit_iou(cnt, shape):
     return (blob & ell).sum() / max(1, (blob | ell).sum())
 
 
-def find_egg_candidates(l_chan, edges, min_ellipse=0.88, min_solidity=0.92,
-                        min_area=0.005, max_area=0.60, thresholds=range(90, 250, 10)):
+def is_egg_shape(cnt, shape, min_ellipse, min_solidity):
+    s = contour_shape(cnt, shape[0] * shape[1])
+    if s["area_ratio"] < 0.005 or s["area_ratio"] > 0.60:
+        return False
+    if s["solidity"] < min_solidity:
+        return False
+    return ellipse_fit_iou(cnt, shape) >= min_ellipse
+
+
+def find_egg_candidates(l_chan, edges, min_ellipse=0.88, min_solidity=0.92):
     """Threshold sweep: try many brightness levels and keep every egg-shaped blob.
 
     One global threshold fails because the egg merges with bright backgrounds.
     Removing edge pixels before finding blobs cuts the egg away from a background
     of the same brightness (the egg outline is still a visible edge).
     """
-    img_h, img_w = l_chan.shape
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
     candidates = []
-    for t in thresholds:
+    for t in range(90, 250, 10):
         mask = np.where(l_chan >= t, 255, 0).astype(np.uint8)
         mask[edges > 0] = 0
         mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
 
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
         for cnt in contours:
-            s = contour_shape(cnt, img_h * img_w)
-            if not (min_area <= s["area_ratio"] <= max_area) or s["solidity"] < min_solidity:
-                continue
-            if ellipse_fit_iou(cnt, (img_h, img_w)) < min_ellipse:
-                continue
-            blob = np.zeros((img_h, img_w), np.uint8)
-            cv2.drawContours(blob, [cnt], -1, 255, thickness=cv2.FILLED)
-            blob = cv2.dilate(blob, kernel)  # give back the removed edge pixels
-            candidates.append(blob)
+            if is_egg_shape(cnt, l_chan.shape, min_ellipse, min_solidity):
+                blob = np.zeros(l_chan.shape, np.uint8)
+                cv2.drawContours(blob, [cnt], -1, 255, thickness=cv2.FILLED)
+                blob = cv2.dilate(blob, kernel)  # give back the removed edge pixels
+                candidates.append(blob)
     return candidates
 
 
@@ -68,54 +71,61 @@ def pick_eggs(candidates, shape):
     just before it merges with the background, smaller ones are its bright core.
     """
     out = np.zeros(shape, np.uint8)
-    for blob in sorted(candidates, key=lambda b: (b > 0).sum(), reverse=True):
-        area = (blob > 0).sum()
-        if ((blob > 0) & (out > 0)).sum() > 0.5 * area:
-            continue
-        out[blob > 0] = 255
+    for blob in sorted(candidates, key=cv2.countNonZero, reverse=True):
+        overlap = cv2.countNonZero(cv2.bitwise_and(blob, out))
+        if overlap <= 0.5 * cv2.countNonZero(blob):
+            out[blob > 0] = 255
     return out
+
+
+def grabcut_labels(mask, grow):
+    """Starting guess for GrabCut: which pixels are surely / probably egg or background."""
+    labels = np.full(mask.shape, cv2.GC_BGD, np.uint8)
+    ring = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (grow, grow))
+    labels[cv2.dilate(mask, ring) > 0] = cv2.GC_PR_BGD
+    labels[mask > 0] = cv2.GC_PR_FGD
+    dist = cv2.distanceTransform(mask, cv2.DIST_L2, 5)
+    labels[dist > 0.5 * dist.max()] = cv2.GC_FGD  # centre of each blob is surely egg
+    return labels
+
+
+def fill_holes(mask):
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    filled = np.zeros_like(mask)
+    cv2.drawContours(filled, contours, -1, 255, thickness=cv2.FILLED)
+    return filled
 
 
 def grabcut_refine(image_bgr, mask, grow=51, iters=5):
     """Refine the rough mask with GrabCut (colour models + graph cut) near its edge."""
     if mask.max() == 0:
         return mask
-    gc = np.full(mask.shape, cv2.GC_BGD, np.uint8)
-    gc[cv2.dilate(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (grow, grow))) > 0] = (
-        cv2.GC_PR_BGD
-    )
-    gc[mask > 0] = cv2.GC_PR_FGD
-    dist = cv2.distanceTransform(mask, cv2.DIST_L2, 5)
-    gc[dist > 0.5 * dist.max()] = cv2.GC_FGD  # centre of each blob is surely egg
-    bg_model, fg_model = np.zeros((1, 65)), np.zeros((1, 65))
-    cv2.grabCut(image_bgr, gc, None, bg_model, fg_model, iters, cv2.GC_INIT_WITH_MASK)
+    labels = grabcut_labels(mask, grow)
+    bg_model = np.zeros((1, 65))
+    fg_model = np.zeros((1, 65))
+    cv2.grabCut(image_bgr, labels, None, bg_model, fg_model, iters, cv2.GC_INIT_WITH_MASK)
 
-    out = np.where((gc == cv2.GC_FGD) | (gc == cv2.GC_PR_FGD), 255, 0).astype(np.uint8)
+    is_egg = (labels == cv2.GC_FGD) | (labels == cv2.GC_PR_FGD)
+    out = np.where(is_egg, 255, 0).astype(np.uint8)
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
     out = cv2.morphologyEx(out, cv2.MORPH_OPEN, kernel)
-    contours, _ = cv2.findContours(out, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-    filled = np.zeros_like(out)
-    cv2.drawContours(filled, contours, -1, 255, thickness=cv2.FILLED)  # fill holes
-    return filled
+    return fill_holes(out)
 
 
-def segment_egg_classical(image_bgr, blur_ksize=7, canny_low=20, canny_high=60, use_grabcut=True):
+def segment_egg_classical(image_bgr):
     """Final Task 2 pipeline. Returns a uint8 mask, 0 = background, 255 = egg."""
-    img_h, img_w = image_bgr.shape[:2]
-    blurred = cv2.GaussianBlur(image_bgr, (blur_ksize, blur_ksize), 0)
+    blurred = cv2.GaussianBlur(image_bgr, (7, 7), 0)
     l_chan = cv2.cvtColor(blurred, cv2.COLOR_BGR2LAB)[:, :, 0]
     edge_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
-    edges = cv2.dilate(cv2.Canny(l_chan, canny_low, canny_high), edge_kernel)
+    edges = cv2.dilate(cv2.Canny(l_chan, 20, 60), edge_kernel)
 
     candidates = find_egg_candidates(l_chan, edges)
     if not candidates:
         # nothing passed the strict shape test: try again with looser shape limits
         candidates = find_egg_candidates(l_chan, edges, min_ellipse=0.80, min_solidity=0.85)
 
-    mask = pick_eggs(candidates, (img_h, img_w))
-    if use_grabcut:
-        mask = grabcut_refine(image_bgr, mask)
-    return mask
+    mask = pick_eggs(candidates, l_chan.shape)
+    return grabcut_refine(image_bgr, mask)
 
 
 def main():

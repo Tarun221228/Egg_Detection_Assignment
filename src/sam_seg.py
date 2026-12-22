@@ -7,7 +7,7 @@ import torch
 from segment_anything import SamAutomaticMaskGenerator, sam_model_registry
 from tqdm import tqdm
 
-from src.classical_seg import contour_shape
+from src.classical_seg import contour_shape, ellipse_fit_iou
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 
@@ -42,13 +42,7 @@ def mask_metrics(mask, image_bgr):
     stats["fill"] = mask.sum() / max(1, (filled > 0).sum())
 
     # how close the outline is to a fitted ellipse (keyboard keys / squares score ~0.8)
-    stats["ellipse_iou"] = 0.0
-    if len(cnt) >= 5:
-        ell = np.zeros_like(u8)
-        cv2.ellipse(ell, cv2.fitEllipse(cnt), 255, thickness=-1)
-        inter = ((ell > 0) & (filled > 0)).sum()
-        union = ((ell > 0) | (filled > 0)).sum()
-        stats["ellipse_iou"] = inter / max(1, union)
+    stats["ellipse_iou"] = ellipse_fit_iou(cnt, mask.shape)
 
     # eggs are white/cream: low saturation
     sat = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2HSV)[:, :, 1]
@@ -81,17 +75,11 @@ def filter_egg_masks(masks, image_bgr):
 def load_or_run_sam(generator, image_bgr, cache_path):
     """Raw SAM masks are slow (~16 s/image on CPU), so save them once and reuse."""
     if cache_path.exists():
-        data = np.load(cache_path)
-        h, w = data["shape"]
-        bits = np.unpackbits(data["bits"], axis=1)[:, : h * w]
-        return [b.reshape(h, w).astype(bool) for b in bits]
+        return np.load(cache_path)["masks"]
 
     rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
-    masks = [m["segmentation"] for m in generator.generate(rgb)]
-    flat = np.array([m.flatten() for m in masks]) if masks else np.zeros((0, 1), bool)
-    np.savez_compressed(
-        cache_path, bits=np.packbits(flat, axis=1), shape=np.array(image_bgr.shape[:2])
-    )
+    masks = np.array([m["segmentation"] for m in generator.generate(rgb)])
+    np.savez_compressed(cache_path, masks=masks)
     return masks
 
 

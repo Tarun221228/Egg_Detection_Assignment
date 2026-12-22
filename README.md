@@ -29,7 +29,7 @@ Run from the repo root, in this order:
 ```bash
 python -m src.sam_seg                      # Task 1: SAM masks  -> outputs/sam/masks, overlays (~30 min on CPU)
 python -m src.split_data                   # Task 2: 4:1 dev/eval split -> data/splits/
-python -m src.classical_seg --split all    # Task 2: classical masks -> outputs/classical/{dev,eval}
+python -m src.classical_seg --split all    # Task 2: classical masks (use "all": it reproduces the reported numbers)
 python -m src.evaluate --split dev         # Task 3: metrics + plots -> outputs/eval/
 python -m src.evaluate --split eval
 python -m src.track                        # Task 4: tracked video -> outputs/tracking/tracked.mp4
@@ -43,7 +43,7 @@ Checks: `pytest -q` and `ruff check src tests`.
 - `src/split_data.py` — Task 2. Groups photos of the same scene (Roboflow name + colour histogram) so photos of one scene stay in the same split (reduces leakage), then splits groups 4:1.
 - `src/classical_seg.py` — Task 2. Classical OpenCV segmentation (see report for the trials).
 - `src/evaluate.py` — Task 3. IoU / Dice / precision / recall against SAM masks, failure grid and plots.
-- `src/track.py` — Task 4. Per-frame egg detection plus a simple tracker (Hungarian matching on box IoU + centroid distance, with re-identification after the hand hides an egg).
+- `src/track.py` — Task 4. Per-frame egg detection plus a simple tracker (Hungarian matching on box IoU + centroid distance; it also follows an egg while the hand hides it, and re-identifies it afterwards).
 - `tests/test_pipeline.py` — small synthetic tests for each module.
 
 ## AI tools
@@ -52,7 +52,7 @@ Checks: `pytest -q` and `ruff check src tests`.
   the video download, study notes.
 - **Claude Code** (AI coding assistant): project review; designed and wrote the SAM egg filter and
   raw-mask cache, the scene-grouped split, the final classical algorithm (threshold sweep, edge cut,
-  ellipse test, fallback and GrabCut), the evaluation additions and the simplified tracker; ran the
-  Task 2 trials on the dev split and drafted the report.
+  ellipse test, fallback and GrabCut), the evaluation additions and the tracker (including the ID swap fix); simplified the code; ran the
+  Task 2 trials on the dev split; drafted and edited the report.
 
 I reviewed the outputs and the code and can explain each step.

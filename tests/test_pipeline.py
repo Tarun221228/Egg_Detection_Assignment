@@ -138,3 +138,21 @@ def test_egg_tracker_reassociates_after_long_hand_move():
 
     assert sorted(t["id"] for t in tracks) == [1, 2]
     assert tracker.next_id - 1 == 2
+
+
+def test_egg_tracker_does_not_swap_when_both_eggs_are_hidden():
+    from src.track import EggTracker
+
+    tracker = EggTracker(max_dist=50.0, max_missed=50, min_hits=1)
+    tracker.update([_det(200, 10), _det(600, 10)])  # egg 1 in the middle, egg 2 on the right
+
+    # the hand carries egg 2 past egg 1 to the left: only small pieces of it are visible
+    for x in range(500, 0, -100):
+        tracker.update([_det(200, 10)], pieces=[_det(x, 100)])
+    tracker.update([_det(200, 10)], pieces=[_det(80, 20)])
+    # now egg 1 is covered too, then egg 2 appears on the left
+    tracker.update([], pieces=[])
+    tracks = tracker.update([_det(90, 10)])
+
+    visible = [t["id"] for t in tracks if t["missed"] == 0]
+    assert visible == [2]

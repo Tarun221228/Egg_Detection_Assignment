@@ -125,6 +125,52 @@ def save_iou_histogram(records, out_path):
     plt.close(fig)
 
 
+def load_records(split_paths, gt_dir, pred_dir):
+    """Score every photo. Returns the scores and the names of photos SAM found no egg in."""
+    records = []
+    no_gt = []
+    for img_path in split_paths:
+        stem = img_path.stem
+        gt_path = gt_dir / f"{stem}.png"
+        pred_path = pred_dir / f"{stem}.png"
+        gt = cv2.imread(str(gt_path), cv2.IMREAD_GRAYSCALE)
+        pred = cv2.imread(str(pred_path), cv2.IMREAD_GRAYSCALE)
+        if gt is None or pred is None:
+            continue
+        if gt.max() == 0:
+            # SAM found no egg here (egg hidden in herbs/water), so there is no usable GT
+            no_gt.append(stem)
+            continue
+        rec = compute_metrics(gt, pred)
+        rec["stem"] = stem
+        rec["img_path"] = img_path
+        rec["gt_path"] = gt_path
+        rec["pred_path"] = pred_path
+        rec["gt_eggs"] = count_blobs(gt)
+        rec["pred_eggs"] = count_blobs(pred)
+        records.append(rec)
+    return records, no_gt
+
+
+def print_summary(split, records):
+    for k in ("iou", "dice", "precision", "recall"):
+        vals = [r[k] for r in records]
+        print(f"[{split}] {k:9s} mean={np.mean(vals):.4f} median={np.median(vals):.4f}")
+    n_bad = len([r for r in records if r["iou"] < 0.5])
+    print(f"[{split}] images with IoU < 0.5: {n_bad} ({n_bad / len(records):.1%})")
+    n_same = len([r for r in records if r["gt_eggs"] == r["pred_eggs"]])
+    print(f"[{split}] egg count matches SAM: {n_same / len(records):.1%}")
+
+
+def save_csv(records, out_path):
+    """Per-image table, worst first, for the report."""
+    with open(out_path, "w") as f:
+        f.write("stem,iou,dice,precision,recall,gt_eggs,pred_eggs\n")
+        for r in sorted(records, key=lambda r: r["iou"]):
+            f.write(f"{r['stem']},{r['iou']:.4f},{r['dice']:.4f},{r['precision']:.4f},"
+                    f"{r['recall']:.4f},{r['gt_eggs']},{r['pred_eggs']}\n")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--split", choices=["dev", "eval"], default="dev")
@@ -142,34 +188,7 @@ def main():
     split_paths = [
         Path(line.strip()) for line in split_file.read_text().splitlines() if line.strip()
     ]
-    records = []
-    no_gt = []
-    for img_path in split_paths:
-        stem = img_path.stem
-        gt_path = args.gt_dir / f"{stem}.png"
-        pred_path = args.pred_dir / args.split / f"{stem}.png"
-        if not (gt_path.exists() and pred_path.exists()):
-            continue
-        gt = cv2.imread(str(gt_path), cv2.IMREAD_GRAYSCALE)
-        pred = cv2.imread(str(pred_path), cv2.IMREAD_GRAYSCALE)
-        if gt is None or pred is None:
-            continue
-        if gt.max() == 0:
-            # SAM found no egg here (egg hidden in herbs/water), so there is no usable GT
-            no_gt.append(stem)
-            continue
-        m = compute_metrics(gt, pred)
-        rec = {
-            "stem": stem,
-            "img_path": img_path,
-            "gt_path": gt_path,
-            "pred_path": pred_path,
-            "gt_eggs": count_blobs(gt),
-            "pred_eggs": count_blobs(pred),
-        }
-        rec.update(m)
-        records.append(rec)
-
+    records, no_gt = load_records(split_paths, args.gt_dir, args.pred_dir / args.split)
     if not records:
         print("No matching mask pairs found")
         return
@@ -177,22 +196,8 @@ def main():
     args.out_dir.mkdir(parents=True, exist_ok=True)
     print(f"[{args.split}] evaluated {len(records)} / {len(split_paths)} images "
           f"(skipped {len(no_gt)} with empty SAM mask: {', '.join(no_gt)})")
-    for k in ("iou", "dice", "precision", "recall"):
-        vals = [r[k] for r in records]
-        print(f"[{args.split}] {k:9s} mean={np.mean(vals):.4f} median={np.median(vals):.4f}")
-    ious = np.array([r["iou"] for r in records])
-    n_bad = int((ious < 0.5).sum())
-    print(f"[{args.split}] images with IoU < 0.5: {n_bad} ({n_bad / len(ious):.1%})")
-    count_ok = np.mean([r["gt_eggs"] == r["pred_eggs"] for r in records])
-    print(f"[{args.split}] egg count matches SAM: {count_ok:.1%}")
-
-    # per-image table, worst first, for the report
-    with open(args.out_dir / f"{args.split}_per_image.csv", "w") as f:
-        f.write("stem,iou,dice,precision,recall,gt_eggs,pred_eggs\n")
-        for r in sorted(records, key=lambda r: r["iou"]):
-            f.write(f"{r['stem']},{r['iou']:.4f},{r['dice']:.4f},{r['precision']:.4f},"
-                    f"{r['recall']:.4f},{r['gt_eggs']},{r['pred_eggs']}\n")
-
+    print_summary(args.split, records)
+    save_csv(records, args.out_dir / f"{args.split}_per_image.csv")
     save_failure_grid(records, args.out_dir / f"{args.split}_failures.png")
     save_iou_histogram(records, args.out_dir / f"{args.split}_iou_hist.png")
     save_precision_recall_scatter(records, args.out_dir / f"{args.split}_prec_recall.png")
