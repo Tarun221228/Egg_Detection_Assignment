@@ -161,6 +161,8 @@
   td.num, th.num {
     text-align: right;
   }
+  .log table { break-inside: auto; }
+  .log tr { break-inside: avoid; }
 </style>
 </head>
 <body>
@@ -168,7 +170,7 @@
 <header>
   <h1>Egg Segmentation and Video Tracking</h1>
   <p class="subtitle">NOSH CV Intern Task report</p>
-  <p class="meta-line">Code and run instructions: see the GitHub repo README. Full Task 2 trial log: <code>report/experiments.md</code>.</p>
+  <p class="meta-line">Code and run instructions: see the GitHub repo README. Full Task 2 trial log: appendix. AI tools disclosure: section 6.</p>
 </header>
 
 <h2>Results at a glance</h2>
@@ -205,7 +207,7 @@
 <p>Check: no eval image has a colour-histogram correlation above 0.87 with any dev image. <em>Limitation:</em> colour histograms are only a proxy for "same scene". One scene, an egg on a white printed bag, still has photos in both splits, because those photos differ enough in colour.</p>
 
 <h3>2.2 Experiments (dev split only)</h3>
-<p>The eval split was not used until the pipeline was frozen. All numbers are over the 80 dev images that have a SAM egg mask. The full table of 39 trials, with parameters and reasons, is in <code>report/experiments.md</code>. The main steps:</p>
+<p>The eval split was not used until the pipeline was frozen. All numbers are over the 80 dev images that have a SAM egg mask. The full log of 39 trials, with parameters, results and reasons, is in the appendix. The main steps:</p>
 <table>
 <tr><th>#</th><th>Change and why</th><th class="num">mIoU</th><th class="num">med IoU</th><th class="num">IoU&lt;0.5</th><th>Kept?</th></tr>
 <tr><td>1</td><td>Baseline: blur, Otsu on LAB L, open/close, shape filter</td><td class="num">0.126</td><td class="num">0.000</td><td class="num">86%</td><td>baseline</td></tr>
@@ -361,5 +363,73 @@ pytest -q &amp;&amp; ruff check src tests</pre>
     It also ran the Task 2 trials on dev, and drafted and edited this report.</li>
 </ul>
 <p>I checked the outputs (SAM overlays, failure grids, tracked video) and can explain each step of the methods.</p>
+<!-- log -->
+<div class="log">
+<h2>Appendix: full experiment log (Task 2, dev split)</h2>
+<p>All trials below were scored on the <b>dev split only</b> (88 images, 4:1 split from <code>src/split_data.py</code>). Ground truth = SAM masks from Task 1. 8 dev images where SAM found no egg are skipped, so every number is over <b>80 dev images</b>. The eval split was not touched until the pipeline was frozen.</p>
+<p>Metrics: mean IoU (mIoU), median IoU, mean Dice, mean precision (P), mean recall (R), and the share of images with IoU &lt; 0.5 ("fail"). 80 images is small, so I treated gains under about 0.01 mIoU as noise and did not keep a change for that alone.</p>
+<h3>Summary</h3>
+<table>
+<tr><th>#</th><th>Change</th><th class="num">mIoU</th><th class="num">median IoU</th><th class="num">Dice</th><th class="num">P</th><th class="num">R</th><th class="num">fail</th><th>Kept?</th></tr>
+<tr><td>1</td><td>Baseline: blur 7, Otsu on LAB L, close+open 7, shape filter</td><td class="num">0.126</td><td class="num">0.000</td><td class="num">0.146</td><td class="num">0.173</td><td class="num">0.137</td><td class="num">0.86</td><td>baseline</td></tr>
+<tr><td>2</td><td>+ CLAHE on L before Otsu</td><td class="num">0.100</td><td class="num">0.000</td><td class="num">0.116</td><td class="num">0.135</td><td class="num">0.113</td><td class="num">0.88</td><td>no</td></tr>
+<tr><td>3</td><td>Otsu on L <b>and</b> saturation S &lt;= 60</td><td class="num">0.203</td><td class="num">0.000</td><td class="num">0.230</td><td class="num">0.258</td><td class="num">0.226</td><td class="num">0.78</td><td>no (beaten)</td></tr>
+<tr><td>4</td><td>Otsu on "whiteness" L - S</td><td class="num">0.171</td><td class="num">0.000</td><td class="num">0.197</td><td class="num">0.226</td><td class="num">0.204</td><td class="num">0.80</td><td>no</td></tr>
+<tr><td>5</td><td>Adaptive threshold (Gaussian, block 101, C=-5)</td><td class="num">0.125</td><td class="num">0.000</td><td class="num">0.139</td><td class="num">0.175</td><td class="num">0.125</td><td class="num">0.89</td><td>no</td></tr>
+<tr><td>6</td><td>Canny(30,90) + close 7 + fill closed contours</td><td class="num">0.214</td><td class="num">0.000</td><td class="num">0.229</td><td class="num">0.258</td><td class="num">0.218</td><td class="num">0.81</td><td>no (idea reused in 11)</td></tr>
+<tr><td>7</td><td><b>Threshold sweep</b> on L (90..240 step 10) + ellipse test</td><td class="num">0.422</td><td class="num">0.417</td><td class="num">0.500</td><td class="num">0.645</td><td class="num">0.474</td><td class="num">0.51</td><td><b>yes</b></td></tr>
+<tr><td>8</td><td>Sweep on whiteness L - S instead of L</td><td class="num">0.443</td><td class="num">0.478</td><td class="num">0.510</td><td class="num">0.622</td><td class="num">0.481</td><td class="num">0.51</td><td>replaced by 11e</td></tr>
+<tr><td>9</td><td>Two-sided sweep (also dark blobs)</td><td class="num">0.421</td><td class="num">0.376</td><td class="num">0.489</td><td class="num">0.594</td><td class="num">0.491</td><td class="num">0.55</td><td>no</td></tr>
+<tr><td>9b</td><td>Two-sided + mean S &lt;= 60 per blob</td><td class="num">0.429</td><td class="num">0.419</td><td class="num">0.498</td><td class="num">0.603</td><td class="num">0.489</td><td class="num">0.54</td><td>no</td></tr>
+<tr><td>10</td><td>9b + GrabCut refinement (grow 51)</td><td class="num">0.473</td><td class="num">0.478</td><td class="num">0.530</td><td class="num">0.611</td><td class="num">0.532</td><td class="num">0.51</td><td>GrabCut yes</td></tr>
+<tr><td>10b</td><td>One-sided sweep + GrabCut (grow 51)</td><td class="num">0.491</td><td class="num">0.528</td><td class="num">0.544</td><td class="num">0.630</td><td class="num">0.527</td><td class="num">0.49</td><td>yes</td></tr>
+<tr><td>11</td><td>Sweep (whiteness) with <b>Canny edges cut out</b>, Canny 30/90</td><td class="num">0.495</td><td class="num">0.616</td><td class="num">0.552</td><td class="num">0.658</td><td class="num">0.522</td><td class="num">0.44</td><td>yes</td></tr>
+<tr><td>11b</td><td>Canny 20/60</td><td class="num">0.523</td><td class="num">0.715</td><td class="num">0.574</td><td class="num">0.679</td><td class="num">0.529</td><td class="num">0.41</td><td>yes</td></tr>
+<tr><td>11c</td><td>Canny 40/120</td><td class="num">0.489</td><td class="num">0.642</td><td class="num">0.548</td><td class="num">0.648</td><td class="num">0.519</td><td class="num">0.46</td><td>no</td></tr>
+<tr><td>11d</td><td>Edge dilation 5 instead of 3</td><td class="num">0.496</td><td class="num">0.588</td><td class="num">0.552</td><td class="num">0.658</td><td class="num">0.522</td><td class="num">0.45</td><td>no</td></tr>
+<tr><td>11e</td><td>Edge cut on L instead of whiteness (Canny 30/90)</td><td class="num">0.545</td><td class="num">0.676</td><td class="num">0.607</td><td class="num">0.720</td><td class="num">0.571</td><td class="num">0.39</td><td>yes</td></tr>
+<tr><td>12</td><td>L + edge cut, Canny 20/60</td><td class="num">0.561</td><td class="num">0.722</td><td class="num">0.615</td><td class="num">0.724</td><td class="num">0.573</td><td class="num">0.39</td><td><b>yes</b></td></tr>
+<tr><td>12b</td><td>Canny 15/45</td><td class="num">0.559</td><td class="num">0.722</td><td class="num">0.615</td><td class="num">0.723</td><td class="num">0.572</td><td class="num">0.38</td><td>no (same)</td></tr>
+<tr><td>12c</td><td>Threshold step 5 instead of 10</td><td class="num">0.561</td><td class="num">0.715</td><td class="num">0.617</td><td class="num">0.717</td><td class="num">0.588</td><td class="num">0.39</td><td>no (same, 2x slower)</td></tr>
+<tr><td>12d</td><td>Ellipse-fit IoU &gt;= 0.88 (was 0.90)</td><td class="num">0.568</td><td class="num">0.699</td><td class="num">0.626</td><td class="num">0.711</td><td class="num">0.592</td><td class="num">0.36</td><td>yes</td></tr>
+<tr><td>12e</td><td>Ellipse-fit IoU &gt;= 0.92</td><td class="num">0.512</td><td class="num">0.699</td><td class="num">0.548</td><td class="num">0.605</td><td class="num">0.518</td><td class="num">0.42</td><td>no</td></tr>
+<tr><td>12f</td><td>Solidity &gt;= 0.90 (was 0.92)</td><td class="num">0.560</td><td class="num">0.722</td><td class="num">0.615</td><td class="num">0.722</td><td class="num">0.573</td><td class="num">0.39</td><td>no</td></tr>
+<tr><td>12g</td><td>Lowest threshold 60 (was 90)</td><td class="num">0.560</td><td class="num">0.722</td><td class="num">0.612</td><td class="num">0.717</td><td class="num">0.579</td><td class="num">0.40</td><td>no</td></tr>
+<tr><td>12h</td><td>Two-sided sweep again</td><td class="num">0.555</td><td class="num">0.715</td><td class="num">0.611</td><td class="num">0.708</td><td class="num">0.588</td><td class="num">0.40</td><td>no</td></tr>
+<tr><td>12i</td><td>Pick most elliptical candidate first (not largest)</td><td class="num">0.508</td><td class="num">0.571</td><td class="num">0.578</td><td class="num">0.726</td><td class="num">0.518</td><td class="num">0.44</td><td>no</td></tr>
+<tr><td>13</td><td>12d + GrabCut grow 15</td><td class="num">0.580</td><td class="num">0.710</td><td class="num">0.635</td><td class="num">0.718</td><td class="num">0.600</td><td class="num">0.36</td><td>—</td></tr>
+<tr><td>13b</td><td>12d + GrabCut grow 25</td><td class="num">0.589</td><td class="num">0.728</td><td class="num">0.642</td><td class="num">0.718</td><td class="num">0.611</td><td class="num">0.35</td><td>—</td></tr>
+<tr><td>13c</td><td>12d + GrabCut grow 51</td><td class="num">0.605</td><td class="num">0.814</td><td class="num">0.653</td><td class="num">0.714</td><td class="num">0.630</td><td class="num">0.33</td><td><b>yes</b></td></tr>
+<tr><td>13d</td><td>12d + blob mean S &lt;= 60</td><td class="num">0.568</td><td class="num">0.699</td><td class="num">0.627</td><td class="num">0.713</td><td class="num">0.592</td><td class="num">0.36</td><td>no (same)</td></tr>
+<tr><td>13e</td><td>12d + contrast check (blob &gt;= 10 brighter than ring)</td><td class="num">0.557</td><td class="num">0.699</td><td class="num">0.611</td><td class="num">0.686</td><td class="num">0.581</td><td class="num">0.38</td><td>no</td></tr>
+<tr><td>13f</td><td>12d + overlap rule 0.2 (was 0.5)</td><td class="num">0.568</td><td class="num">0.699</td><td class="num">0.626</td><td class="num">0.711</td><td class="num">0.592</td><td class="num">0.36</td><td>no (same)</td></tr>
+<tr><td>13g</td><td>12d with blur 5</td><td class="num">0.567</td><td class="num">0.704</td><td class="num">0.622</td><td class="num">0.704</td><td class="num">0.610</td><td class="num">0.39</td><td>no</td></tr>
+<tr><td>13h</td><td>12d with blur 11</td><td class="num">0.497</td><td class="num">0.573</td><td class="num">0.564</td><td class="num">0.627</td><td class="num">0.587</td><td class="num">0.45</td><td>no</td></tr>
+<tr><td>14</td><td>13c + <b>fallback</b>: if nothing found, retry with ellipse &gt;= 0.80, solidity &gt;= 0.85</td><td class="num"><b>0.656</b></td><td class="num"><b>0.847</b></td><td class="num"><b>0.722</b></td><td class="num"><b>0.787</b></td><td class="num"><b>0.721</b></td><td class="num"><b>0.29</b></td><td><b>yes (final)</b></td></tr>
+<tr><td>14b</td><td>Fallback limits 0.75 / 0.80</td><td class="num">0.647</td><td class="num">0.806</td><td class="num">0.715</td><td class="num">0.766</td><td class="num">0.758</td><td class="num">0.30</td><td>no</td></tr>
+<tr><td>14c</td><td>Final but Canny 10/30</td><td class="num">0.652</td><td class="num">0.867</td><td class="num">0.709</td><td class="num">0.778</td><td class="num">0.704</td><td class="num">0.30</td><td>no</td></tr>
+<tr><td>14d</td><td>Final without GrabCut</td><td class="num">0.614</td><td class="num">0.715</td><td class="num">0.690</td><td class="num">0.782</td><td class="num">0.677</td><td class="num">0.33</td><td>no (GrabCut +0.04)</td></tr>
+<tr><td>14e</td><td>Final with GrabCut grow 75</td><td class="num">0.666</td><td class="num">0.854</td><td class="num">0.728</td><td class="num">0.783</td><td class="num">0.734</td><td class="num">0.26</td><td>no (+0.01 = noise)</td></tr>
+</table>
+<h3>Notes per trial</h3>
+<p><b>Trial 1 - Baseline.</b> Gaussian blur 7x7, LAB L channel, Otsu threshold, close then open with a 7x7 ellipse, keep contours with area 1-65 % of the image, solidity &gt;= 0.88, circularity &gt;= 0.60, aspect &gt;= 0.50. <em>Why:</em> the eggs are white, so "bright + egg-shaped" is the simplest idea. <em>Result:</em> almost always fails (median IoU 0). The backgrounds in this dataset are often as bright as the egg (white bags, egg trays, walls, rice, ash). Otsu puts the egg and the background in the same class, so the egg is one part of a huge blob and the shape filter throws the whole blob away.</p>
+<p><b>Trial 2 - CLAHE.</b> clipLimit 2.0, 8x8 tiles on L before Otsu. <em>Why:</em> uneven light and shadows. <em>Result:</em> worse (0.100). CLAHE also boosts background texture (ash, rice, carpet), so blobs get noisier. Discarded.</p>
+<p><b>Trial 3 - Low saturation.</b> Otsu on L AND HSV S &lt;= 60. <em>Why:</em> eggs are white/cream, while skin, the orange plate and the pink basin are saturated. <em>Result:</em> 0.203, better than the baseline: hands and coloured objects drop out. But white backgrounds are also unsaturated, so the main failure stays.</p>
+<p><b>Trial 4 - Whiteness channel.</b> Otsu on clip(L - S). <em>Why:</em> one channel that is high only for bright <em>and</em> unsaturated pixels. <em>Result:</em> 0.171, worse than trial 3. Discarded.</p>
+<p><b>Trial 5 - Adaptive threshold.</b> Gaussian adaptive threshold, block 101, C = -5. <em>Why:</em> a local threshold should handle lighting changes across the image. <em>Result:</em> 0.125. It marks local texture everywhere and the egg interior breaks into pieces. Discarded.</p>
+<p><b>Trial 6 - Edges.</b> Canny(30, 90) on L, close 7x7, fill closed contours, keep egg-shaped ones. <em>Why:</em> even on a white background the egg outline is visible as an edge. <em>Result:</em> 0.214. Edge contours are rarely closed, so filling fails on most images. Discarded as a method, but it showed the outline is there. Used again in trial 11.</p>
+<p><b>Trial 7 - Threshold sweep (main idea).</b> Instead of one threshold, try every threshold from 90 to 240 in steps of 10. At each level, open 5x5 and find blobs, then keep blobs with area 0.5-60 %, solidity &gt;= 0.92 and ellipse-fit IoU &gt;= 0.90. Ellipse-fit IoU is the IoU between the blob and the ellipse <code>cv2.fitEllipse</code> fits to it; eggs score &gt; 0.95, rectangles about 0.8. Candidates are sorted by area, largest first, and a candidate is skipped if more than 50 % of it is already covered. <em>Why:</em> at <em>some</em> threshold the egg separates from the background, but that level differs per image. The same egg appears at many levels, and the largest egg-shaped version is the full egg just before it merges into the background. <em>Result:</em> 0.422 mIoU, a big jump from 0.20. Kept.</p>
+<p><b>Trials 8-9b.</b> The whiteness channel helps the sweep a little (0.443). Adding dark blobs (eggs darker than a white bag) adds more false blobs than it finds eggs. Discarded.</p>
+<p><b>Trial 10 / 10b - GrabCut.</b> Use the sweep mask as the seed for <code>cv2.grabCut</code>:</p>
+<ul><li>centre of each blob (distance transform &gt; 50 % of its max) = sure egg</li><li>rest of the blob = probably egg</li><li>ring of 51 px around it = probably background</li><li>everything else = background</li></ul>
+<p>5 iterations, then open 5x5 and fill holes. <em>Why:</em> the sweep often keeps only the bright top of the egg and misses the shaded lower part. GrabCut grows the mask using egg vs background colour models. <em>Result:</em> +0.03 to +0.05. Kept.</p>
+<p><b>Trial 11 - Cut along edges.</b> Before finding blobs at each threshold, set the pixels on (dilated 3x3) Canny edges to 0, then dilate each accepted blob by 5 to give the edge pixels back. <em>Why:</em> when the egg touches a background of the same brightness, the thin edge line between them is enough to split the two blobs. <em>Result:</em> 0.495 (vs 0.443). Canny 20/60 was better than 30/90 and 40/120, and L was better than whiteness (11e: 0.545).</p>
+<p><b>Trial 12.</b> Combining L + edge cut + Canny 20/60 gives 0.561. Loosening the ellipse test to 0.88 helped (0.568): eggs at the image border or partly covered by a finger are slightly less elliptical. 0.92 hurt. Solidity, lowest threshold, threshold step and overlap made no real difference. Picking by "most elliptical" instead of "largest" picks the bright core instead of the full egg (0.508).</p>
+<p><b>Trial 13 - GrabCut on top of 12d.</b> A larger grow ring helps: 15 gives 0.580, 25 gives 0.589, 51 gives 0.605. Saturation and contrast checks did not help. Blur 5 is the same, blur 11 smears the egg outline (0.497).</p>
+<p><b>Trial 14 - Fallback (final).</b> In 17 of 80 dev images (21 %) no blob passed the shape test, for example eggs held in a hand or lying in ash. Then the search runs once more with looser limits (ellipse &gt;= 0.80, solidity &gt;= 0.85). <em>Result:</em> 0.656 mIoU, 0.847 median IoU, fail rate 0.29. Kept: this is the final pipeline. Looser limits (0.75 / 0.80) let in more wrong objects. GrabCut grow 75 gave +0.01, which is within noise on 80 images, so I kept 51.</p>
+<h3>Exploratory runs not in the table</h3>
+<p>Before the table above I made quick runs while SAM was still processing and on the first version of the SAM masks. That version also kept keyboard keys and a whole steel bowl as "eggs", so I fixed the SAM filter first (Task 1). Those numbers used a different ground truth, so they are not comparable and are not listed. The ranking of ideas was the same: Otsu variants &lt; sweep &lt; sweep + GrabCut.</p>
+</div>
+<!-- /log -->
 </body>
 </html>
