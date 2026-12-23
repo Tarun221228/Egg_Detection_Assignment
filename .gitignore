@@ -22,3 +22,6 @@ plan.md
 docs/
 .omc/
 .claude/
+
+# source of report.pdf, kept locally
+report/report.html

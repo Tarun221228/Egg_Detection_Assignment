@@ -48,11 +48,11 @@ Checks: `pytest -q` and `ruff check src tests`.
 
 ## AI tools
 
-- **Antigravity** (AI coding assistant): repo scaffolding, first module templates and tests, debugging
-  the video download, study notes.
-- **Claude Code** (AI coding assistant): project review; designed and wrote the SAM egg filter and
-  raw-mask cache, the scene-grouped split, the final classical algorithm (threshold sweep, edge cut,
-  ellipse test, fallback and GrabCut), the evaluation additions and the tracker (including the ID swap fix); simplified the code; ran the
-  Task 2 trials on the dev split; drafted and edited the report.
+- **Antigravity:** repo scaffolding, first module templates and tests, debugging the video download,
+  study notes.
+- **Claude Code:** designed and wrote a large part of the final code (SAM filter, data split,
+  classical algorithm, evaluation additions, tracker), ran the Task 2 trials on the dev split, and
+  drafted and edited the report.
 
-I reviewed the outputs and the code and can explain each step.
+I reviewed the outputs and the code and can explain each step. Section 6 of the
+[report](report/report.pdf) has the full list.
