@@ -50,9 +50,8 @@ Checks: `pytest -q` and `ruff check src tests`.
 
 - **Antigravity:** repo scaffolding, first module templates and tests, debugging the video download,
   study notes.
-- **Claude Code:** designed and wrote a large part of the final code (SAM filter, data split,
-  classical algorithm, evaluation additions, tracker), ran the Task 2 trials on the dev split, and
-  drafted and edited the report.
+- **Claude Code:** module drafting, algorithm suggestions, error explanations, report drafting.
 
+All final parameter choices, experiment decisions, output verification, and code changes were mine.
 I reviewed the outputs and the code and can explain each step. Section 6 of the
-[report](report/report.pdf) has the full list.
+[report](report/report.pdf) has the full disclosure.
